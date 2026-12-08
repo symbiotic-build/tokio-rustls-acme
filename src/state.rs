@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use futures::future::try_join_all;
 use futures::{FutureExt, Stream, ready};
-use rcgen::{CertificateParams, DistinguishedName, Error as RcgenError, PKCS_ECDSA_P256_SHA256};
+use rcgen::{CertificateParams, DistinguishedName, Error as RcgenError};
 use rustls::ServerConfig;
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer as RustlsCertificate, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -278,7 +278,7 @@ impl<EC: 'static + Debug, EA: 'static + Debug> AcmeState<EC, EA> {
 
         let mut params = CertificateParams::new(config.domains.clone())?;
         params.distinguished_name = DistinguishedName::new();
-        let key_pair = rcgen::KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
+        let key_pair = rcgen::KeyPair::generate_for(config.certificate_key_type.algorithm())?;
 
         let (order_url, mut order) = account
             .new_order(&config.client_config, config.domains.clone())
@@ -465,5 +465,31 @@ impl<EC: 'static + Debug, EA: 'static + Debug> Stream for AcmeState<EC, EA> {
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         Poll::Ready(Some(ready!(self.poll_next_infinite(cx))))
+    }
+}
+
+#[cfg(all(test, feature = "tls-webpki-roots"))]
+mod tests {
+    use super::*;
+    use std::convert::Infallible;
+
+    /// A cached P-384 certificate and key load into a rustls key under the selected backend.
+    #[test]
+    fn cached_p384_certificate_parses() {
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
+        let cert = CertificateParams::new(vec!["example.com".into()])
+            .unwrap()
+            .self_signed(&key)
+            .unwrap();
+        let pem = [key.serialize_pem(), cert.pem()].concat();
+        let (certified, _) = AcmeState::<Infallible, Infallible>::parse_cert(
+            &crate::crypto::default_provider(),
+            pem.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(
+            certified.key.algorithm(),
+            rustls::SignatureAlgorithm::ECDSA
+        );
     }
 }

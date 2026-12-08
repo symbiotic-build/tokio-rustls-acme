@@ -19,7 +19,7 @@ use rustls::{
 };
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls_acme::{
-    AccountCache, AcmeConfig, CertCache, EventOk, ResolvesServerCertAcme,
+    AccountCache, AcmeConfig, CertCache, CertificateKeyType, EventOk, ResolvesServerCertAcme,
     caches::{DirCache, NoCache},
 };
 
@@ -132,7 +132,13 @@ where
         AcmeConfig::new_with_client_tls_config([TEST_DOMAIN], client_config)
             .directory(PEBBLE_DIRECTORY)
             .cache(cache);
+    acquire_cert_with_config(config).await
+}
 
+/// Run the ACME state machine of `config` until a certificate is deployed, collecting events.
+async fn acquire_cert_with_config(
+    config: AcmeConfig<io::Error>,
+) -> (Arc<ResolvesServerCertAcme>, AcmeEvents) {
     let mut state = config.state();
     let resolver = state.resolver();
     let mut events = AcmeEvents::default();
@@ -241,6 +247,32 @@ async fn test_default_chain() {
     let peer_certs = verify_tls_handshake(resolver, root_store).await;
     assert!(!peer_certs.is_empty(), "should have received certificates");
     eprintln!("default chain: received {} certificates", peer_certs.len());
+}
+
+/// Order a certificate with an ECDSA P-384 key and serve it.
+#[tokio::test]
+#[ignore]
+async fn test_p384_certificate_key() {
+    let _ = simple_logger::init_with_level(log::Level::Info);
+
+    let config: AcmeConfig<io::Error> =
+        AcmeConfig::new_with_client_tls_config([TEST_DOMAIN], pebble_client_config())
+            .directory(PEBBLE_DIRECTORY)
+            .certificate_key_type(CertificateKeyType::EcdsaP384)
+            .cache(NoCache::new());
+    let (resolver, _) = acquire_cert_with_config(config).await;
+
+    let root_store = pebble_acme_root_store().await;
+    let peer_certs = verify_tls_handshake(resolver, root_store).await;
+    let (_, leaf) = x509_parser::parse_x509_certificate(&peer_certs[0]).unwrap();
+    let curve = leaf
+        .public_key()
+        .algorithm
+        .parameters
+        .as_ref()
+        .and_then(|parameters| parameters.as_oid().ok())
+        .expect("EC curve parameter");
+    assert_eq!(curve, x509_parser::oid_registry::OID_NIST_EC_P384);
 }
 
 /// Verify that DirCache persists certs and a second run loads from cache.

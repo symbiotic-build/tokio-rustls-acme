@@ -14,6 +14,29 @@ use std::fmt::Debug;
 use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncWrite};
 
+/// Key type of the certificates this client orders.
+///
+/// P-256 is the default. Choose P-384 when a policy requires curves stronger than P-256,
+/// for example the CNSA suite's P-384 minimum.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CertificateKeyType {
+    /// ECDSA on NIST P-256 with SHA-256.
+    #[default]
+    EcdsaP256,
+    /// ECDSA on NIST P-384 with SHA-384.
+    EcdsaP384,
+}
+
+impl CertificateKeyType {
+    pub(crate) fn algorithm(self) -> &'static rcgen::SignatureAlgorithm {
+        match self {
+            Self::EcdsaP256 => &rcgen::PKCS_ECDSA_P256_SHA256,
+            Self::EcdsaP384 => &rcgen::PKCS_ECDSA_P384_SHA384,
+        }
+    }
+}
+
 /// Configuration for an ACME resolver.
 ///
 /// The type parameters represent the error types for the certificate cache and account cache.
@@ -24,6 +47,7 @@ pub struct AcmeConfig<EC: Debug, EA: Debug = EC> {
     pub(crate) contact: Vec<String>,
     pub(crate) cache: Box<dyn Cache<EC = EC, EA = EA>>,
     pub(crate) eab: Option<ExternalAccountKey>,
+    pub(crate) certificate_key_type: CertificateKeyType,
 }
 
 impl AcmeConfig<Infallible, Infallible> {
@@ -119,6 +143,7 @@ impl AcmeConfig<Infallible, Infallible> {
             contact: vec![],
             cache: Box::new(NoCache::new()),
             eab: None,
+            certificate_key_type: CertificateKeyType::default(),
         }
     }
 }
@@ -159,6 +184,14 @@ impl<EC: 'static + Debug, EA: 'static + Debug> AcmeConfig<EC, EA> {
         self
     }
 
+    /// Choose the key type of ordered certificates. The default is [`CertificateKeyType::EcdsaP256`].
+    ///
+    /// A cached certificate of another type keeps being served until it is due for renewal.
+    pub fn certificate_key_type(mut self, key_type: CertificateKeyType) -> Self {
+        self.certificate_key_type = key_type;
+        self
+    }
+
     /// Provide a list of contacts for the account.
     ///
     /// Note that email addresses must include a `mailto:` prefix.
@@ -183,6 +216,7 @@ impl<EC: 'static + Debug, EA: 'static + Debug> AcmeConfig<EC, EA> {
             contact: self.contact,
             cache: Box::new(cache),
             eab: self.eab,
+            certificate_key_type: self.certificate_key_type,
         }
     }
     pub fn cache_compose<CC: 'static + CertCache, CA: 'static + AccountCache>(
@@ -237,5 +271,22 @@ impl<EC: 'static + Debug, EA: 'static + Debug> AcmeConfig<EC, EA> {
     ) -> Incoming<TCP, ETCP, ITCP, EC, EA> {
         self.state()
             .incoming_with_server(tcp_incoming, server_config)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_is_p256_and_p384_generates_a_p384_key() {
+        assert_eq!(CertificateKeyType::default(), CertificateKeyType::EcdsaP256);
+        for (key, algorithm) in [
+            (CertificateKeyType::EcdsaP256, &rcgen::PKCS_ECDSA_P256_SHA256),
+            (CertificateKeyType::EcdsaP384, &rcgen::PKCS_ECDSA_P384_SHA384),
+        ] {
+            let generated = rcgen::KeyPair::generate_for(key.algorithm()).unwrap();
+            assert_eq!(generated.algorithm(), algorithm);
+        }
     }
 }
