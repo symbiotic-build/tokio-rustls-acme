@@ -1,3 +1,5 @@
+> **Fork notice:** This is Symbiotic Labs' fork of [`n0-computer/tokio-rustls-acme`](https://github.com/n0-computer/tokio-rustls-acme). `main` carries no fork-only commits; see [`FORK.md`](FORK.md) for the patch branch and preserved `Apache-2.0 OR MIT` license.
+
 <h1 align="center">tokio-rustls-acme</h1>
 <div align="center">
  <strong>
